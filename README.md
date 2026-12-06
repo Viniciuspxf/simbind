@@ -75,6 +75,15 @@ If DirectInput does not report an axis range, the monitor displays a message and
 
 The axis values come from DirectInput. POV angles increase clockwise from the up position. Quick changes can occur between readings, which are taken every 10 ms. DirectInput can report both triggers on Xbox controllers as a single axis. After reconnecting or swapping a controller, run `list` and restart `watch`. [Microsoft documentation](https://learn.microsoft.com/en-us/windows/win32/xinput/xinput-and-directinput)
 
+## Architecture
+
+SimBind has one Go module with two packages.
+
+- `main` is the CLI. It parses commands and flags, calls the input package, and formats the results for the terminal.
+- `internal/input` discovers devices and reads Windows input. `List` returns the available devices, `Watch` delivers structured events through a callback, and `Capture` returns the first matching event.
+
+The CLI depends on `internal/input`. Game controllers are read through DirectInput. Keyboard and mouse monitoring and capture currently read from the active Windows console.
+
 ## Development and testing
 
 The source code and automated tests were generated with AI. The project maintainer defines the requirements and manually tests the software on Windows with real hardware, including a Logitech G920, a gamepad, a keyboard, and a mouse. The maintainer uses those results to guide changes.
