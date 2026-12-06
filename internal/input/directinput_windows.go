@@ -1,11 +1,11 @@
-package main
+package input
 
 import (
 	"cmp"
 	"encoding/binary"
 	"fmt"
 	"path/filepath"
-	"regexp"
+
 	"runtime"
 	"slices"
 	"syscall"
@@ -50,8 +50,6 @@ var (
 	}
 	deviceCallback = syscall.NewCallback(collectController)
 	objectCallback = syscall.NewCallback(collectControl)
-
-	genericButtonName = regexp.MustCompile(`(?i)^\s*(?:button\s*#?\s*)?[0-9]+\s*$`)
 )
 
 // The COM vtable entries and Unicode structures follow the Windows SDK dinput.h.
@@ -341,24 +339,14 @@ func collectControl(info *deviceObject, controls *[]control) uintptr {
 	return enumContinue
 }
 
-func (control control) label() string {
-	kind := "Axis"
-	name := control.name
-	switch {
-	case control.id&buttonObject != 0:
-		kind = "Button"
-		// Drivers may number generic button labels from zero.
-		if genericButtonName.MatchString(name) {
-			name = ""
-		}
-	case control.id&povObject != 0:
-		kind = "POV"
+func (control control) event(source Device, value int32) Event {
+	kind := Axis
+	if control.id&buttonObject != 0 {
+		kind = Button
+	} else if control.id&povObject != 0 {
+		kind = POV
 	}
-	number := (control.id >> 8) + 1
-	if name == "" {
-		return fmt.Sprintf("%s %d", kind, number)
-	}
-	return fmt.Sprintf("%s %d (%s)", kind, number, name)
+	return Event{Device: source, Kind: kind, Code: control.id, Name: control.name, Value: value}
 }
 
 func (control control) value(slot []byte) int32 {
@@ -372,18 +360,4 @@ func (control control) value(slot []byte) int32 {
 		}
 	}
 	return int32(binary.LittleEndian.Uint32(slot))
-}
-
-func (control control) display(value int32) string {
-	switch {
-	case control.id&buttonObject != 0:
-		return buttonState(value != 0)
-	case control.id&povObject != 0:
-		if value == -1 {
-			return "centered"
-		}
-		return fmt.Sprintf("%.2f°", float64(value)/100)
-	default:
-		return fmt.Sprint(value)
-	}
 }

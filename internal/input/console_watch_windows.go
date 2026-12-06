@@ -1,8 +1,6 @@
-package main
+package input
 
 import (
-	"fmt"
-	"io"
 	"syscall"
 )
 
@@ -16,16 +14,16 @@ func (targets consoleTargets) useMouse() bool { return targets.mouse || targets.
 
 func (targets consoleTargets) any() bool { return targets.keyboard || targets.useMouse() }
 
-func prepareConsolePoll(out io.Writer, input syscall.Handle, targets consoleTargets, capture, prefix bool, cancel func()) inputPoll {
+func prepareConsolePoll(input syscall.Handle, targets consoleTargets, capture bool, cancel func(), emit func(Event)) inputPoll {
 	keys := make(map[capturedKey]bool)
 	var mouse consoleMouse
 	var pendingControl capturedKey
-	return func() (string, error) {
+	return func() (Event, error) {
 		// Bound the console work per poll so busy mouse input does not starve controllers.
 		for range 32 {
 			event, available, err := nextConsoleEvent(input)
 			if err != nil || !available {
-				return "", err
+				return Event{}, err
 			}
 			switch event.kind {
 			case consoleFocusEvent:
@@ -35,7 +33,7 @@ func prepareConsolePoll(out io.Writer, input syscall.Handle, targets consoleTarg
 			case consoleKeyEvent:
 				if consoleCancel(event.data) {
 					cancel()
-					return "", nil
+					return Event{}, nil
 				}
 				key, valid := keyboardKey(event.data)
 				if !valid {
@@ -45,7 +43,7 @@ func prepareConsolePoll(out io.Writer, input syscall.Handle, targets consoleTarg
 				if !targets.keyboard {
 					if key.virtual == escapeKey && down {
 						cancel()
-						return "", nil
+						return Event{}, nil
 					}
 					continue
 				}
@@ -54,16 +52,16 @@ func prepareConsolePoll(out io.Writer, input syscall.Handle, targets consoleTarg
 						if down {
 							pendingControl = key
 						} else if pendingControl == key {
-							return key.describe() + " from keyboard", nil
+							return key.event(true), nil
 						}
 					} else if key, pressed := keyboardPress(event.data); pressed {
-						return key.describe() + " from keyboard", nil
+						return key.event(true), nil
 					}
 					continue
 				}
 				if keys[key] != down {
 					keys[key] = down
-					fmt.Fprintf(out, "%s%s = %s\n", sourcePrefix("Keyboard", prefix), key.describe(), buttonState(down))
+					emit(key.event(down))
 				}
 			case consoleMouseEvent:
 				if !targets.useMouse() {
@@ -71,29 +69,29 @@ func prepareConsolePoll(out io.Writer, input syscall.Handle, targets consoleTarg
 				}
 				if capture {
 					if targets.mouse {
-						if result := mouse.capture(captureMouse, event.data); result != "" {
-							return result + " from mouse", nil
+						if result := mouse.capture(captureMouse, event.data); result.Kind != Unknown {
+							return result, nil
 						}
 					}
 					if targets.axis {
-						if result := mouse.capture(captureMouseAxis, event.data); result != "" {
-							return result + " from mouse", nil
+						if result := mouse.capture(captureMouseAxis, event.data); result.Kind != Unknown {
+							return result, nil
 						}
 					}
 				} else {
-					printConsoleMouse(out, &mouse, targets.mouse, event.data, sourcePrefix("Mouse", prefix))
+					emitConsoleMouse(&mouse, targets.mouse, event.data, emit)
 				}
 			}
 		}
-		return "", nil
+		return Event{}, nil
 	}
 }
 
-func printConsoleMouse(out io.Writer, mouse *consoleMouse, buttonsAndWheel bool, data [4]uint32, prefix string) {
+func emitConsoleMouse(mouse *consoleMouse, buttonsAndWheel bool, data [4]uint32, emit func(Event)) {
 	if data[3] == mouseMoved {
 		x, y := consoleMousePosition(data)
 		if mouse.positionKnown && (x != mouse.x || y != mouse.y) {
-			fmt.Fprintf(out, "%smouse movement (terminal cells) = X %+d, Y %+d\n", prefix, x-mouse.x, y-mouse.y)
+			emit(Event{Device: Device{Name: "Mouse"}, Kind: MouseMotion, X: x - mouse.x, Y: y - mouse.y})
 		}
 		mouse.x, mouse.y, mouse.positionKnown = x, y, true
 	}
@@ -103,19 +101,12 @@ func printConsoleMouse(out io.Writer, mouse *consoleMouse, buttonsAndWheel bool,
 	buttons := data[1] & mouseButtons
 	changed := buttons ^ mouse.buttons
 	mouse.buttons = buttons
-	for index, button := range mouseButtonNames {
+	for index := range mouseButtonNames {
 		if bit := uint32(1) << index; changed&bit != 0 {
-			fmt.Fprintf(out, "%s%s = %s\n", prefix, button, buttonState(buttons&bit != 0))
+			emit(mouseButtonEvent(index, buttons&bit != 0))
 		}
 	}
-	if direction := consoleWheelDirection(data); direction != "" {
-		fmt.Fprintln(out, prefix+direction)
+	if direction := consoleWheelDirection(data); direction.Kind != Unknown {
+		emit(direction)
 	}
-}
-
-func buttonState(down bool) string {
-	if down {
-		return "pressed"
-	}
-	return "released"
 }

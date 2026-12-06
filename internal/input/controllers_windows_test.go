@@ -1,8 +1,9 @@
-package main
+package input
 
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"testing"
 )
 
@@ -69,4 +70,10 @@ func TestAxisThresholdUsesLastReportedValue(t *testing.T) {
 	if want := "Axis 1 = 1001\n"; output.String() != want {
 		t.Fatalf("movement with filtering disabled = %q, want %q", output.String(), want)
 	}
+}
+
+func printChanges(out *bytes.Buffer, controls []control, readings []reading, state []byte, initial bool, prefix string) {
+	reportChanges(Device{}, controls, readings, state, initial, func(event Event) {
+		fmt.Fprintf(out, "%s%s = %s\n", prefix, event.Label(), event.DisplayValue())
+	})
 }
