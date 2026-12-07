@@ -1,8 +1,7 @@
-package main
+package input
 
 import (
 	"fmt"
-	"io"
 )
 
 type captureReading struct {
@@ -11,7 +10,7 @@ type captureReading struct {
 	enabled  bool
 }
 
-func prepareControllerCapture(out io.Writer, session controllerSession, kind string, threshold float64) inputPoll {
+func prepareControllerCapture(session controllerSession, kind string, threshold float64, notice func(string)) inputPoll {
 	readings := make([]captureReading, len(session.controls))
 	eligible := 0
 	for index, control := range session.controls {
@@ -24,7 +23,7 @@ func prepareControllerCapture(out io.Writer, session controllerSession, kind str
 			var ok bool
 			minDelta, ok = axisThresholdUnits(session.device, index, threshold)
 			if !ok {
-				fmt.Fprintf(out, "Skipping %s on %s because DirectInput did not report its range. Use -axis-threshold 0 to capture any movement on that axis.\n", control.label(), session.label())
+				notice(fmt.Sprintf("Skipping %s on %s because DirectInput did not report its range. Use -axis-threshold 0 to capture any movement on that axis.", control.event(session.source, 0).Label(), session.label()))
 				continue
 			}
 		}
@@ -33,19 +32,19 @@ func prepareControllerCapture(out io.Writer, session controllerSession, kind str
 		eligible++
 	}
 	if eligible == 0 {
-		fmt.Fprintf(out, "%s has no inputs available for %s capture.\n", session.label(), kind)
+		notice(fmt.Sprintf("%s has no inputs available for %s capture.", session.label(), kind))
 		return nil
 	}
-	return func() (string, error) {
+	return func() (Event, error) {
 		if err := session.device.read(session.state); err != nil {
-			return "", fmt.Errorf("could not read %s (%w)", session.label(), err)
+			return Event{}, fmt.Errorf("could not read %s (%w)", session.label(), err)
 		}
 		index, value := controllerCaptureEvent(session.controls, readings, session.state)
 		if index < 0 {
-			return "", nil
+			return Event{}, nil
 		}
 		input := session.controls[index]
-		return fmt.Sprintf("%s = %s from %s", input.label(), input.display(value), session.label()), nil
+		return input.event(session.source, value), nil
 	}
 }
 

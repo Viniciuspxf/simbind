@@ -4,21 +4,18 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"github.com/Viniciuspxf/simbind/internal/input"
 	"io"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
-	"time"
 )
 
 type inputTargets struct {
 	controllers []int
-	console     consoleTargets
+	console     input.Options
 }
-
-type inputPoll func() (string, error)
 
 func runInputCommand(ctx context.Context, out io.Writer, command string, args []string) error {
 	capture := command == "capture"
@@ -47,17 +44,61 @@ func runInputCommand(ctx context.Context, out io.Writer, command string, args []
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	return withControllers(ctx, targets.controllers, func(sessions []controllerSession) error {
-		run := func(input syscall.Handle) error {
-			return pollSelectedInputs(ctx, out, sessions, targets.console, input, capture, kind, *threshold, cancel)
+	optionsForInput := targets.console
+	optionsForInput.Controllers = targets.controllers
+	optionsForInput.AxisThreshold = *threshold
+	optionsForInput.Kind = kind
+	prefix := false
+	optionsForInput.OnNotice = func(message string) { fmt.Fprintln(out, message) }
+	optionsForInput.OnReady = func(sources []input.Device) {
+		names := make([]string, 0, len(sources))
+		for _, source := range sources {
+			names = append(names, source.Label())
 		}
-		if targets.console.any() {
-			return withConsoleInput(targets.console.useMouse(), run)
+		prefix = len(names) > 1
+		if capture {
+			fmt.Fprintf(out, "Waiting for input from %s. Ctrl+C cancels.\n", strings.Join(names, ", "))
+		} else {
+			fmt.Fprintf(out, "Monitoring %s. Press Ctrl+C to stop.\n", strings.Join(names, ", "))
+			if len(targets.controllers) > 0 && *threshold > 0 {
+				fmt.Fprintf(out, "Axis threshold is %g%% of full travel.\n", *threshold)
+			}
 		}
-		return run(0)
+	}
+	if capture {
+		event, err := input.Capture(ctx, optionsForInput)
+		if err != nil {
+			return err
+		}
+		if event.Kind == input.Unknown {
+			fmt.Fprintln(out, "Capture canceled.")
+			return nil
+		}
+		description := event.Label()
+		if event.Device.Number != 0 {
+			description += " = " + event.DisplayValue()
+		}
+		fmt.Fprintf(out, "Captured %s from %s.\n", description, sourceName(event))
+		return nil
+	}
+	return input.Watch(ctx, optionsForInput, func(event input.Event) {
+		label := event.Label()
+		if prefix {
+			label = event.Device.Label() + " / " + label
+		}
+		if event.Kind == input.MouseWheel {
+			fmt.Fprintln(out, label)
+			return
+		}
+		fmt.Fprintf(out, "%s = %s\n", label, event.DisplayValue())
 	})
+}
+
+func sourceName(event input.Event) string {
+	if event.Device.Number != 0 {
+		return event.Device.Label()
+	}
+	return strings.ToLower(event.Device.Name)
 }
 
 func splitInputArgs(options *flag.FlagSet, args []string) (flags, targets []string) {
@@ -84,15 +125,15 @@ func parseInputTargets(names []string, capture bool) (inputTargets, error) {
 	var targets inputTargets
 	wantController := len(names) == 0 && !capture
 	for _, name := range names {
-		switch captureMode(name) {
+		switch name {
 		case "controller":
 			wantController = true
-		case captureKeyboard:
-			targets.console.keyboard = true
-		case captureMouse:
-			targets.console.mouse = true
-		case captureMouseAxis:
-			targets.console.axis = true
+		case "keyboard":
+			targets.console.Keyboard = true
+		case "mouse":
+			targets.console.Mouse = true
+		case "mouse-axis":
+			targets.console.MouseAxis = true
 		default:
 			number, err := strconv.Atoi(name)
 			if err != nil || number < 1 {
@@ -106,88 +147,8 @@ func parseInputTargets(names []string, capture bool) (inputTargets, error) {
 	if wantController && len(targets.controllers) == 0 {
 		targets.controllers = []int{0}
 	}
-	if len(targets.controllers) == 0 && !targets.console.any() {
+	if len(targets.controllers) == 0 && !targets.console.Keyboard && !targets.console.Mouse && !targets.console.MouseAxis {
 		return inputTargets{}, fmt.Errorf("select at least one input target. Run simbind capture --help")
 	}
 	return targets, nil
-}
-
-func pollSelectedInputs(ctx context.Context, out io.Writer, sessions []controllerSession, console consoleTargets, input syscall.Handle, capture bool, kind string, threshold float64, cancel func()) error {
-	var names []string
-	for _, session := range sessions {
-		names = append(names, session.label())
-	}
-	if console.keyboard {
-		names = append(names, "keyboard")
-	}
-	if console.mouse {
-		names = append(names, "mouse")
-	} else if console.axis {
-		names = append(names, "mouse axes")
-	}
-	prefix := len(names) > 1
-	sources := strings.Join(names, ", ")
-	if !capture {
-		fmt.Fprintf(out, "Monitoring %s. Press Ctrl+C to stop.\n", sources)
-		if len(sessions) != 0 && threshold > 0 {
-			fmt.Fprintf(out, "Axis threshold is %g%% of full travel.\n", threshold)
-		}
-	}
-
-	polls := make([]inputPoll, 0, len(sessions)+1)
-	if console.any() {
-		polls = append(polls, prepareConsolePoll(out, input, console, capture, prefix, cancel))
-	}
-	for _, session := range sessions {
-		if capture {
-			if poll := prepareControllerCapture(out, session, kind, threshold); poll != nil {
-				polls = append(polls, poll)
-			}
-		} else {
-			polls = append(polls, prepareControllerWatch(out, session, sourcePrefix(session.label(), prefix), threshold))
-		}
-	}
-	if len(polls) == 0 {
-		return fmt.Errorf("none of the selected controllers have an input available for %s capture", kind)
-	}
-	if capture {
-		fmt.Fprintf(out, "Waiting for input from %s. Ctrl+C cancels.\n", sources)
-	}
-	return pollInputs(ctx, out, polls, capture)
-}
-
-func sourcePrefix(label string, enabled bool) string {
-	if enabled {
-		return label + " / "
-	}
-	return ""
-}
-
-func pollInputs(ctx context.Context, out io.Writer, polls []inputPoll, capture bool) error {
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		select {
-		case <-ctx.Done():
-			continue
-		case <-ticker.C:
-		}
-		for _, poll := range polls {
-			if ctx.Err() != nil {
-				break
-			}
-			result, err := poll()
-			if err != nil {
-				return err
-			}
-			if result != "" {
-				fmt.Fprintf(out, "Captured %s.\n", result)
-				return nil
-			}
-		}
-	}
-	if capture {
-		fmt.Fprintln(out, "Capture canceled.")
-	}
-	return nil
 }

@@ -1,9 +1,9 @@
-package main
+package input
 
 import (
 	"cmp"
 	"fmt"
-	"io"
+
 	"slices"
 	"syscall"
 	"unsafe"
@@ -47,22 +47,30 @@ type desktopDevices struct {
 	mice      []desktopDevice
 }
 
-func (devices desktopDevices) print(out io.Writer) {
-	for _, group := range []struct {
-		heading string
-		devices []desktopDevice
-	}{
-		{"Keyboards", devices.keyboards},
-		{"Mice", devices.mice},
-	} {
-		fmt.Fprintf(out, "\n%s\n", group.heading)
-		if len(group.devices) == 0 {
-			fmt.Fprintln(out, "None found by Raw Input.")
+type Devices struct {
+	Controllers     []Device
+	Keyboards, Mice []string
+}
+
+func List() (Devices, error) {
+	var result Devices
+	err := withDirectInput(func(_ *directInput, controllers []controller) error {
+		for i, c := range controllers {
+			result.Controllers = append(result.Controllers, controllerIdentity(i+1, c))
 		}
-		for index, device := range group.devices {
-			fmt.Fprintf(out, "%d  %s\n", index+1, device.name)
+		devices, err := listDesktopDevices()
+		if err != nil {
+			return err
 		}
-	}
+		for _, d := range devices.keyboards {
+			result.Keyboards = append(result.Keyboards, d.name)
+		}
+		for _, d := range devices.mice {
+			result.Mice = append(result.Mice, d.name)
+		}
+		return nil
+	})
+	return result, err
 }
 
 func listDesktopDevices() (desktopDevices, error) {

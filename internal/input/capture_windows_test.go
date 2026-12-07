@@ -1,4 +1,4 @@
-package main
+package input
 
 import "testing"
 
@@ -34,26 +34,26 @@ func TestConsoleMouseActions(t *testing.T) {
 	} {
 		var mouse consoleMouse
 		data := [4]uint32{0, test.buttons | uint32(uint16(test.delta))<<16, 0, test.flags}
-		if got := mouse.capture(captureMouse, data); got != test.want {
+		if got := mouse.capture(captureMouse, data).Label(); got != test.want {
 			t.Errorf("buttons %#x, flags %#x, delta %d = %q, want %q", test.buttons, test.flags, test.delta, got, test.want)
 		}
 	}
 	var mouse consoleMouse
 	mouse.capture(captureMouse, [4]uint32{0, 1, 0, mouseMoved})
-	if got := mouse.capture(captureMouse, [4]uint32{}); got != "" {
+	if got := mouse.capture(captureMouse, [4]uint32{}).Label(); got != "" {
 		t.Fatalf("button release = %q, want no capture", got)
 	}
 }
 
 func TestConsoleMouseMotion(t *testing.T) {
 	var mouse consoleMouse
-	if got := mouse.capture(captureMouseAxis, [4]uint32{1 | 5<<16, 0, 0, mouseMoved}); got != "" {
+	if got := mouse.capture(captureMouseAxis, [4]uint32{1 | 5<<16, 0, 0, mouseMoved}).Label(); got != "" {
 		t.Fatalf("first position = %q, want no capture", got)
 	}
-	if got := mouse.capture(captureMouseAxis, [4]uint32{1 | 4<<16, 0, 0, mouseMoved}); got != "" {
+	if got := mouse.capture(captureMouseAxis, [4]uint32{1 | 4<<16, 0, 0, mouseMoved}).Label(); got != "" {
 		t.Fatalf("small movement = %q, want no capture", got)
 	}
-	if got := mouse.capture(captureMouseAxis, [4]uint32{2 | 3<<16, 0, 0, mouseMoved}); got != "mouse Y axis" {
+	if got := mouse.capture(captureMouseAxis, [4]uint32{2 | 3<<16, 0, 0, mouseMoved}).Label(); got != "mouse Y axis" {
 		t.Fatalf("accumulated movement = %q, want mouse Y axis", got)
 	}
 }

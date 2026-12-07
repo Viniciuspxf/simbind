@@ -1,4 +1,4 @@
-package main
+package input
 
 import (
 	"fmt"
@@ -130,7 +130,7 @@ func keyboardKey(data [4]uint32) (capturedKey, bool) {
 	return capturedKey{virtual, scan}, true
 }
 
-func (key capturedKey) describe() string {
+func (key capturedKey) event(down bool) Event {
 	if key.scan == 0 {
 		scan, _, _ := mapVirtualKey.Call(uintptr(key.virtual), 4) // MAPVK_VK_TO_VSC_EX
 		key.scan = uint16(scan)
@@ -141,10 +141,14 @@ func (key capturedKey) describe() string {
 		keyNameParam |= 1 << 24
 	}
 	count, _, _ := getKeyName.Call(keyNameParam, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
-	if count != 0 {
-		return fmt.Sprintf("key %s (VK 0x%02X, scan 0x%02X)", syscall.UTF16ToString(name[:]), key.virtual, key.scan)
+	event := Event{Device: Device{Name: "Keyboard"}, Kind: Key, Code: uint32(key.virtual), ScanCode: key.scan}
+	if down {
+		event.Value = 1
 	}
-	return fmt.Sprintf("key VK 0x%02X (scan 0x%02X)", key.virtual, key.scan)
+	if count != 0 {
+		event.Name = syscall.UTF16ToString(name[:])
+	}
+	return event
 }
 
 type consoleMouse struct {
@@ -153,55 +157,58 @@ type consoleMouse struct {
 	x, y          int32
 }
 
-var mouseButtonNames = [...]string{"left button", "right button", "middle button", "mouse button 4", "mouse button 5"}
-
 func consoleMousePosition(data [4]uint32) (int32, int32) {
 	return int32(int16(data[0])), int32(int16(data[0] >> 16))
 }
 
-func consoleWheelDirection(data [4]uint32) string {
+func consoleWheelDirection(data [4]uint32) Event {
 	flags, delta := data[3], int16(data[1]>>16)
-	switch {
-	case flags == mouseWheeled && delta > 0:
-		return "wheel up"
-	case flags == mouseWheeled && delta < 0:
-		return "wheel down"
-	case flags == mouseHorizontalWheel && delta > 0:
-		return "wheel right"
-	case flags == mouseHorizontalWheel && delta < 0:
-		return "wheel left"
+	if delta == 0 || (flags != mouseWheeled && flags != mouseHorizontalWheel) {
+		return Event{}
 	}
-	return ""
+	code := uint32(1)
+	if flags == mouseHorizontalWheel {
+		code = 2
+	}
+	return Event{Device: Device{Name: "Mouse"}, Kind: MouseWheel, Code: code, Value: int32(delta)}
 }
 
-func (mouse *consoleMouse) capture(mode captureMode, data [4]uint32) string {
+func mouseButtonEvent(index int, down bool) Event {
+	event := Event{Device: Device{Name: "Mouse"}, Kind: MouseButton, Code: uint32(index + 1)}
+	if down {
+		event.Value = 1
+	}
+	return event
+}
+
+func (mouse *consoleMouse) capture(mode captureMode, data [4]uint32) Event {
 	flags := data[3]
 	if mode == captureMouseAxis && flags == mouseMoved {
 		x, y := consoleMousePosition(data)
 		if !mouse.positionKnown {
 			mouse.x, mouse.y, mouse.positionKnown = x, y, true
-			return ""
+			return Event{}
 		}
 		dx, dy := x-mouse.x, y-mouse.y
 		horizontal, vertical := max(dx, -dx), max(dy, -dy)
 		if horizontal >= 2 && horizontal >= vertical {
-			return "mouse X axis"
+			return Event{Device: Device{Name: "Mouse"}, Kind: MouseAxis, Code: 1, X: dx, Y: dy}
 		}
 		if vertical >= 2 {
-			return "mouse Y axis"
+			return Event{Device: Device{Name: "Mouse"}, Kind: MouseAxis, Code: 2, X: dx, Y: dy}
 		}
-		return ""
+		return Event{}
 	}
 	if mode != captureMouse {
-		return ""
+		return Event{}
 	}
 	buttons := data[1] & mouseButtons
 	pressed := buttons &^ mouse.buttons
 	mouse.buttons = buttons
 	if flags == 0 || flags == mouseDoubleClick {
-		for index, button := range mouseButtonNames {
+		for index := range mouseButtonNames {
 			if pressed&(1<<index) != 0 {
-				return button
+				return mouseButtonEvent(index, true)
 			}
 		}
 	}
