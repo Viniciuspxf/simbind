@@ -88,6 +88,15 @@ The CLI depends on `internal/input`. Game controllers are read through DirectInp
 
 The source code and automated tests were generated with AI. The project maintainer defines the requirements and manually tests the software on Windows with real hardware, including a Logitech G920, a gamepad, a keyboard, and a mouse. The maintainer uses those results to guide changes.
 
+## Read Euro Truck Simulator 2 input settings
+
+```powershell
+go run . ets2 read "C:\path\to\Euro Truck Simulator 2\steam_profiles\PROFILE_ID"
+```
+
+Pass the profile directory that contains `controls.sii`. The command returns JSON with the configuration filenames and indexed definitions from `controls.sii`, including device aliases, input aliases, constants, and mixes. The reader also loads existing `gearbox*.sii` files as raw bytes. Reading leaves the profile files untouched.
+
 ## Next steps
 
-- Read and generate configuration files for Euro Truck Simulator 2 and BeamNG.drive.
+- Write Euro Truck Simulator 2 input configuration files.
+- Read and write BeamNG.drive input configuration files.
