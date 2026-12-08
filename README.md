@@ -77,12 +77,15 @@ The axis values come from DirectInput. POV angles increase clockwise from the up
 
 ## Architecture
 
-SimBind has one Go module with two packages.
+SimBind has one Go module.
 
 - `main` is the CLI. It parses commands and flags, calls the input package, and formats the results for the terminal.
 - `internal/input` discovers devices and reads Windows input. `List` returns the available devices, `Watch` delivers structured events through a callback, and `Capture` returns the first matching event.
+- `internal/config` defines the game configuration snapshots, backup workflow, and shared binding contract. A game adapter can decode a snapshot into actions with a list of alternative inputs per action.
 
 The CLI depends on `internal/input`. Game controllers are read through DirectInput. Keyboard and mouse monitoring and capture currently read from the active Windows console.
+
+The binding contract covers driving, transmission, ignition, indicators, wipers, lighting, and other cockpit and racing controls. Commands with different effects have separate action IDs, such as cycling the wipers and selecting a specific stage. For each alternative input, an adapter can describe the device, control, modifiers, activation, and axis settings. Source files remain available in the snapshot, including expressions and commands that the adapter cannot translate. Each adapter determines which actions it can import.
 
 ## Development and testing
 
