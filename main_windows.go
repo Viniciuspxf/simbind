@@ -14,6 +14,7 @@ const defaultAxisThreshold = 10.0
 
 const usage = `Usage:
   simbind list
+  simbind ets2 read <profile-directory>
   simbind watch [-axis-threshold PCT] [targets...]
   simbind capture [-kind any|axis|digital] [-axis-threshold PCT] targets...
 
@@ -47,6 +48,8 @@ func run(ctx context.Context, out io.Writer, args []string) error {
 			return fmt.Errorf("simbind list takes no arguments")
 		}
 		return listInputs(out)
+	case "ets2":
+		return runETS2(ctx, out, args[1:])
 	case "watch", "capture":
 		return runInputCommand(ctx, out, args[0], args[1:])
 	default:
